@@ -1,0 +1,21 @@
+다음 조건과 디자인 컨셉에 맞춰 'myAISky' 프로젝트의 1교시 백엔드(app.py) 및 기본 환경 세팅을 구현해줘.
+[프로젝트 기본 정보]
+- 프로젝트 명: myAISky (AI Weather & Agent Monitoring Dashboard)
+- 목적: 실시간 기상 데이터를 받아오고, 감성적이고 모던한 대시보드 UI를 웹 브라우저에 렌더링하는 FastAPI 미니 백엔드 구축
+[디자인 및 배경 이미지 적용 지침]
+- 배경 이미지 경로: 'images/sky.jpg' 파일을 웹페이지 전체 배경(background-image)으로 설정할 것.
+- 배경 스타일: 이미지가 화면 전체에 꽉 차고 비율이 유지되도록 `background-size: cover; background-position: center; background-attachment: fixed;` 
+스타일을 적용할 것.
+- 대시보드 박스(Container): 배경 이미지 위에서 가독성이 확 살 수 있도록, 컨테이너 박스 배경은 연한 베이지/크림색(#F8F5EE 또는 반투명 백색)에 부드러운 그림자(`box-shadow`)와 둥근 모서리를 적용할 것.
+- 타이포그래피 및 UI 구성:
+* 상단 헤더: "myAISky" 타이틀, "AI Weather & Agent Monitoring Dashboard" 부제, 우측 상단 " 24/7 Sandbox Active" 상태 배지
+* 메인 2분할 레이아웃: 상단 통계 카드, 좌측 실시간 기상 데이터 분석 및 온도 트렌드 카드, 우측 다크 차콜 컬러의 'AI 에이전트 실시간 로그' 패널
+* 하단: 데이터 동기화 및 리포트 생성이 가능한 수동 제어 패널 (Manual Control Panel)
+[기술 구현 요구사항]
+1. requirements.txt 생성: fastapi, uvicorn, requests, pydantic 라이브러리 포함
+2. app.py (FastAPI 백엔드) 생성:
+- 루트 경로('/') 접속 시 위 디자인과 배경 이미지(images/sky.jpg)가 적용된 HTML/CSS 대시보드 화면을 반환할 것. (FastAPI에서 이미지 경로가 깨지지 않도록 StaticFiles
+설정 또는 배경 경로 지정 고려)
+- 기상청 API(또는 공공 날씨 데이터)를 연동하여 현재 기온과 상태를 가져오는 함수 초안 포함.
+- 현재 기상 데이터를 JSON으로 반환하는 API 엔드포인트(/api/weather) 구현.
+3. 로컬 및 샌드박스 환경에서 서버를 실행할 수 있는 터미널 명령어(uvicorn) 안내 출력.
