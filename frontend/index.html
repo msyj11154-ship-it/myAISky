@@ -89,8 +89,8 @@ footer a{color:#28596a}
   </section>
 
   <footer>
-    날씨 데이터: <a href="https://www.data.go.kr/" target="_blank" rel="noopener">기상청 공공데이터 (초단기실황·초단기예보)</a>
-    · 조회 결과는 SQLite(weather_logs)에 자동 저장됩니다.
+    데이터 출처: <a href="https://www.data.go.kr/" target="_blank" rel="noopener">Korea Meteorological Administration (KMA)</a>
+    · 초단기실황·초단기예보 · 조회 결과는 SQLite(weather_logs)에 자동 저장됩니다.
   </footer>
 </main>
 
@@ -152,7 +152,7 @@ async function refresh() {
     if (!res.ok) throw new Error('API ' + res.status);
     latest = await res.json();
     render(latest);
-    log('기상청 데이터 수신 · DB 저장');
+    log('KMA 데이터 수신 · DB 저장');
   } catch (e) {
     el('cond').textContent = latest ? latest.condition : '불러오기 실패';
     el('status').textContent = latest
@@ -168,7 +168,7 @@ el('refresh').onclick = refresh;
 el('summarize').onclick = () => {
   if (!latest) return;
   el('report').textContent = latest.location + ': ' + latest.condition + ', ' +
-    latest.temperature.toFixed(1) + ' °C, 습도 ' + latest.humidity + '%, 풍속 ' + latest.wind.toFixed(1) + ' m/s';
+    latest.temperature.toFixed(1) + ' °C, 습도 ' + latest.humidity + '%, 풍속 ' + latest.wind.toFixed(1) + ' m/s (출처: KMA)';
   log('날씨 요약 생성');
 };
 refresh();

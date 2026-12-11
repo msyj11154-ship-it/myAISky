@@ -8,7 +8,7 @@ AI Weather & Agent Monitoring Dashboard
 myAISky/
 ├─ backend/                FastAPI 백엔드
 │  ├─ main.py              앱 진입점 (uvicorn backend.main:app)
-│  ├─ weather.py           Open-Meteo 날씨 조회
+│  ├─ weather.py           기상청(KMA) 초단기실황·예보 조회
 │  ├─ database.py          SQLite 기상 로그 (weather_logs.db 자동 생성)
 │  └─ __init__.py
 ├─ frontend/               웹 대시보드 (백엔드가 그대로 서빙)
