@@ -9,3 +9,6 @@ venv/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# 운영 점검 로그 (ops-monitor 가 기록)
+.claude/ops/
