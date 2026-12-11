@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS weather_logs (
     temperature REAL NOT NULL,
     condition   TEXT NOT NULL,
     timestamp   TEXT NOT NULL
-)
+);
+-- 같은 관측 시각은 한 번만 저장한다 (새로고침할 때마다 중복 적재되지 않도록)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_weather_logs_timestamp ON weather_logs(timestamp);
 """
 
 
@@ -23,23 +25,30 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """테이블이 없으면 만든다. 이미 있으면 아무 일도 하지 않는다."""
+    """테이블과 인덱스가 없으면 만든다. 이미 있으면 아무 일도 하지 않는다."""
     with closing(_connect()) as conn, conn:
-        conn.execute(SCHEMA)
+        conn.executescript(SCHEMA)
 
 
-def insert_log(temperature: float, condition: str, timestamp: str) -> dict:
-    """값은 모두 ?(바인딩) 자리표시자로 넘겨 SQL 인젝션을 막는다."""
+def save_weather(temperature: float, condition: str, timestamp: str) -> bool:
+    """기상 로그를 INSERT 한다. 같은 timestamp 가 이미 있으면 건너뛰고 False 를 돌려준다.
+    값은 모두 ?(바인딩) 자리표시자로 넘겨 SQL 인젝션을 막는다."""
     with closing(_connect()) as conn, conn:
         cur = conn.execute(
-            "INSERT INTO weather_logs (temperature, condition, timestamp) VALUES (?, ?, ?)",
+            "INSERT OR IGNORE INTO weather_logs (temperature, condition, timestamp) VALUES (?, ?, ?)",
             (temperature, condition, timestamp),
         )
-        row = conn.execute(
-            "SELECT id, temperature, condition, timestamp FROM weather_logs WHERE id = ?",
-            (cur.lastrowid,),
-        ).fetchone()
-    return dict(row)
+    return cur.rowcount == 1
+
+
+def recent_temperatures(limit: int = 6) -> list[float]:
+    """최근 limit 개 기온을 시간 오름차순으로 돌려준다 (온도 추이 그래프용)."""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT temperature FROM weather_logs ORDER BY timestamp DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [float(r["temperature"]) for r in reversed(rows)]
 
 
 def list_logs(limit: int = 50) -> list[dict]:
@@ -47,7 +56,7 @@ def list_logs(limit: int = 50) -> list[dict]:
     with closing(_connect()) as conn:
         rows = conn.execute(
             "SELECT id, temperature, condition, timestamp FROM weather_logs "
-            "ORDER BY id DESC LIMIT ?",
+            "ORDER BY timestamp DESC LIMIT ?",
             (limit,),
         ).fetchall()
     return [dict(r) for r in rows]

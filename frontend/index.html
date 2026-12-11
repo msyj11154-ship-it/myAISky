@@ -1,11 +1,177 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>myAISky | 서울 날씨 대시보드</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background-color:#8cb0c1;background-image:url('/images/sky.jpg');background-size:cover;background-position:center;background-attachment:fixed;background-repeat:no-repeat;font:16px system-ui,sans-serif;color:#223039;padding:clamp(14px,5vw,64px)}main{max-width:1000px;margin:auto;padding:clamp(18px,4vw,40px);background:#f8f5ee;border-radius:22px;box-shadow:0 18px 70px #1c30375e}header,.actions{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:clamp(44px,7vw,72px);letter-spacing:-.07em;margin:4px 0;line-height:1}h2{margin:0 0 12px;font-size:20px}p{margin:8px 0}.label{font-size:12px;letter-spacing:.12em;font-weight:750;color:#44606b}.badge{background:#e3eee3;color:#243f33;padding:7px 12px;border-radius:99px;font-size:13px}.stats,.split{display:grid;gap:14px;margin:22px 0}.stats{grid-template-columns:repeat(3,1fr)}.split{grid-template-columns:1.25fr 1fr}.card{padding:18px;border:1px solid #dedad0;border-radius:14px;background:#fffdf8}.value{display:block;font-size:25px;margin-top:5px}.dark{background:#23343c;border-color:#23343c;color:#f8f5ee}.log{padding:0;list-style:none;font-size:14px;line-height:1.65}.actions button{border:1px solid #244b56;background:#244b56;color:#fff;padding:9px 14px;border-radius:8px;cursor:pointer;font:inherit}.actions button+button{background:transparent;color:#244b56}.actions button:disabled{cursor:default;opacity:.6}svg{display:block;width:100%;height:110px;margin-top:10px}footer{border-top:1px solid #dedad0;margin-top:20px;padding-top:10px;font-size:13px}footer a{color:#28596a}@media(max-width:640px){.split{grid-template-columns:1fr}.stats{gap:6px}.stats .card{padding:10px}.value{font-size:19px}}
-</style><main><header><div><div class="label">동국대 AI 실습 · 01</div><h1>myAISky</h1><p>AI Weather &amp; Agent Monitoring Dashboard</p></div><span class="badge">● 24/7 Sandbox Active</span></header><section class="stats" aria-label="현재 기상 요약"><div class="card"><span class="label">기온</span><strong class="value" id="temp">–</strong></div><div class="card"><span class="label">습도</span><strong class="value" id="humidity">–</strong></div><div class="card"><span class="label">풍속</span><strong class="value" id="wind">–</strong></div></section><div class="split"><section class="card"><h2>실시간 기상 데이터 분석 · 온도 트렌드</h2><p id="status" role="status">날씨 불러오는 중…</p><svg viewBox="0 0 320 110" role="img" aria-label="최근 최대 6시간 기온 추이"><path d="M0 95H320 M0 55H320 M0 15H320" stroke="#d9e3df" fill="none"/><polyline id="trend" fill="none" stroke="#276b77" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p class="label">최근 최대 6시간 기온 추이</p></section><section class="card dark"><h2>AI 에이전트 실시간 로그</h2><ul id="log" class="log" aria-live="polite"></ul></section></div><section class="card actions"><div><h2>수동 제어 패널 (Manual Control Panel)</h2><p id="report" aria-live="polite">날씨를 새로고침하거나 요약을 만들 수 있어요.</p></div><div><button id="refresh" type="button">날씨 새로고침</button> <button id="summarize" type="button" disabled>날씨 요약</button></div></section><footer>날씨 데이터: <a href="https://open-meteo.com/">Open-Meteo</a> · 실습 버전은 SQLite와 Slack에 연결하지 않습니다.</footer></main><script>
-const el=id=>document.getElementById(id);let latest;
-function log(text){const li=document.createElement('li');li.textContent=new Date().toLocaleTimeString('ko-KR',{hour12:false})+' · '+text;el('log').prepend(li);while(el('log').children.length>5)el('log').lastElementChild.remove();}
-let preview=new URLSearchParams(location.search).get('preview')==='1';
-if(preview)document.querySelector('.badge').textContent='미리보기 · 브라우저 직접 조회';
-async function browserWeather(){const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=37.5584&longitude=127.0002&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m&timezone=Asia%2FSeoul&forecast_days=1');if(!r.ok)throw Error('날씨 API '+r.status);const d=await r.json(),c=d.current,h=Number(c.time.slice(11,13)),w=c.weather_code;return {location:'서울 · 동국대 인근',observed_at:c.time,temperature:c.temperature_2m,humidity:c.relative_humidity_2m,wind:c.wind_speed_10m,condition:w===0?'맑음':w<=3?'구름':w<=48?'안개':[71,73,75,77,85,86].includes(w)?'눈':w>=95?'뇌우':'비',hourly:d.hourly.temperature_2m.slice(Math.max(0,h-5),h+1)};}
-async function refresh(){el('refresh').disabled=true;el('status').textContent='날씨 불러오는 중…';try{if(preview){latest=await browserWeather();}else{const res=await fetch('/api/weather',{cache:'no-store'});if(res.status===404){preview=true;document.querySelector('.badge').textContent='미리보기 · 브라우저 직접 조회';latest=await browserWeather();}else{if(!res.ok)throw Error('API '+res.status);latest=await res.json();}}el('temp').textContent=latest.temperature+' °C';el('humidity').textContent=latest.humidity+' %';el('wind').textContent=latest.wind+' km/h';el('status').textContent=latest.condition+' · 서울 시각 '+latest.observed_at.replace('T',' ').slice(0,16);const data=latest.hourly;const lo=Math.min(...data),hi=Math.max(...data);el('trend').setAttribute('points',data.map((v,i)=>[4+312*i/Math.max(1,data.length-1),hi===lo?55:95-80*(v-lo)/(hi-lo)].join(',')).join(' '));el('summarize').disabled=false;log('날씨 수신 완료');}catch{el('status').textContent=latest?'업데이트 실패 · 직전 조회값 표시 중':'날씨를 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.';log('날씨 조회 실패');}finally{el('refresh').disabled=false;}}
-el('refresh').onclick=refresh;el('summarize').onclick=()=>{if(!latest)return;el('report').textContent=latest.location+': '+latest.condition+', '+latest.temperature+' °C, 습도 '+latest.humidity+'%';log('날씨 요약 생성');};refresh();
-</script></html>
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>myAISky | 서울 날씨 대시보드</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background-color:#8cb0c1;background-image:url('/images/sky.jpg');background-size:cover;background-position:center;background-attachment:fixed;background-repeat:no-repeat;font:16px system-ui,sans-serif;color:#223039;padding:clamp(14px,5vw,64px)}
+main{max-width:1000px;margin:auto;padding:clamp(18px,4vw,40px);background:#f8f5ee;border-radius:22px;box-shadow:0 18px 70px #1c30375e}
+header,.actions{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(44px,7vw,72px);letter-spacing:-.07em;margin:4px 0;line-height:1}
+h2{margin:0 0 12px;font-size:20px}
+p{margin:8px 0}
+.label{font-size:12px;letter-spacing:.12em;font-weight:750;color:#44606b}
+.badge{background:#e3eee3;color:#243f33;padding:7px 12px;border-radius:99px;font-size:13px}
+.stats,.split{display:grid;gap:14px;margin:22px 0}
+.stats{grid-template-columns:repeat(3,1fr)}
+.split{grid-template-columns:1.25fr 1fr}
+.card{padding:18px;border:1px solid #dedad0;border-radius:14px;background:#fffdf8}
+.value{display:block;font-size:30px;margin-top:6px;font-variant-numeric:tabular-nums}
+.sky{display:flex;align-items:center;gap:14px;margin:4px 0 6px}
+.sky .icon{font-size:52px;line-height:1}
+.sky .cond{font-size:26px;font-weight:700}
+.dark{background:#23343c;border-color:#23343c;color:#f8f5ee}
+.log{padding:0;list-style:none;font-size:14px;line-height:1.65}
+.actions button{border:1px solid #244b56;background:#244b56;color:#fff;padding:9px 14px;border-radius:8px;cursor:pointer;font:inherit}
+.actions button+button{background:transparent;color:#244b56}
+.actions button:disabled{cursor:default;opacity:.6}
+svg{display:block;width:100%;height:110px;margin-top:10px}
+#trend-empty{color:#6b7d84;font-size:14px}
+footer{border-top:1px solid #dedad0;margin-top:20px;padding-top:10px;font-size:13px}
+footer a{color:#28596a}
+@media(max-width:640px){.split{grid-template-columns:1fr}.stats{gap:6px}.stats .card{padding:10px}.value{font-size:21px}.sky .icon{font-size:40px}.sky .cond{font-size:20px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="label">동국대 AI 실습 · 01</div>
+      <h1>myAISky</h1>
+      <p>AI Weather &amp; Agent Monitoring Dashboard</p>
+    </div>
+    <span class="badge">● 24/7 Sandbox Active</span>
+  </header>
+
+  <section class="stats" aria-label="현재 기상 요약">
+    <div class="card"><span class="label">기온</span><strong class="value" id="temp">–</strong></div>
+    <div class="card"><span class="label">습도</span><strong class="value" id="humidity">–</strong></div>
+    <div class="card"><span class="label">풍속</span><strong class="value" id="wind">–</strong></div>
+  </section>
+
+  <div class="split">
+    <section class="card">
+      <h2>실시간 기상 데이터 분석 · 온도 트렌드</h2>
+      <div class="sky">
+        <span class="icon" id="icon" aria-hidden="true">·</span>
+        <div>
+          <div class="cond" id="cond">불러오는 중…</div>
+          <div class="label" id="place"></div>
+        </div>
+      </div>
+      <p id="status" role="status"></p>
+      <svg viewBox="0 0 320 110" role="img" aria-label="최근 기온 추이">
+        <path d="M0 95H320 M0 55H320 M0 15H320" stroke="#d9e3df" fill="none"/>
+        <polyline id="trend" fill="none" stroke="#276b77" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle id="dot" r="4" fill="#276b77"/>
+      </svg>
+      <p class="label" id="trend-label">최근 기온 추이 (저장된 관측 기준)</p>
+      <p id="trend-empty" hidden>관측 데이터가 쌓이면 추이 그래프가 나타나요.</p>
+    </section>
+
+    <section class="card dark">
+      <h2>AI 에이전트 실시간 로그</h2>
+      <ul id="log" class="log" aria-live="polite"></ul>
+    </section>
+  </div>
+
+  <section class="card actions">
+    <div>
+      <h2>수동 제어 패널 (Manual Control Panel)</h2>
+      <p id="report" aria-live="polite">날씨를 새로고침하거나 요약을 만들 수 있어요.</p>
+    </div>
+    <div>
+      <button id="refresh" type="button">날씨 새로고침</button>
+      <button id="summarize" type="button" disabled>날씨 요약</button>
+    </div>
+  </section>
+
+  <footer>
+    날씨 데이터: <a href="https://www.data.go.kr/" target="_blank" rel="noopener">기상청 공공데이터 (초단기실황·초단기예보)</a>
+    · 조회 결과는 SQLite(weather_logs)에 자동 저장됩니다.
+  </footer>
+</main>
+
+<script>
+const el = id => document.getElementById(id);
+const ICONS = {
+  '맑음': '☀️', '구름많음': '⛅', '흐림': '☁️', '비': '🌧️', '빗방울': '🌦️',
+  '비/눈': '🌨️', '눈': '❄️', '눈날림': '🌨️', '빗방울/눈날림': '🌨️'
+};
+let latest = null;
+
+function log(text) {
+  const li = document.createElement('li');
+  li.textContent = new Date().toLocaleTimeString('ko-KR', { hour12: false }) + ' · ' + text;
+  el('log').prepend(li);
+  while (el('log').children.length > 5) el('log').lastElementChild.remove();
+}
+
+function drawTrend(values) {
+  const trend = el('trend');
+  const dot = el('dot');
+  if (values.length < 2) {
+    trend.setAttribute('points', '');
+    dot.setAttribute('r', 0);
+    el('trend-empty').hidden = false;
+    return;
+  }
+  el('trend-empty').hidden = true;
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const pts = values.map((v, i) => {
+    const x = 4 + 312 * i / (values.length - 1);
+    const y = hi === lo ? 55 : 95 - 80 * (v - lo) / (hi - lo);
+    return [x, y];
+  });
+  trend.setAttribute('points', pts.map(p => p.join(',')).join(' '));
+  const [lx, ly] = pts[pts.length - 1];
+  dot.setAttribute('cx', lx);
+  dot.setAttribute('cy', ly);
+  dot.setAttribute('r', 4);
+}
+
+function render(w) {
+  el('temp').textContent = w.temperature.toFixed(1) + ' °C';
+  el('humidity').textContent = w.humidity + ' %';
+  el('wind').textContent = w.wind.toFixed(1) + ' m/s';
+  el('icon').textContent = ICONS[w.condition] || '·';
+  el('cond').textContent = w.condition;
+  el('place').textContent = w.location;
+  const t = new Date(w.observed_at);
+  el('status').textContent = '관측 시각 ' + t.toLocaleString('ko-KR', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  drawTrend(w.hourly || []);
+  el('summarize').disabled = false;
+}
+
+async function refresh() {
+  el('refresh').disabled = true;
+  try {
+    const res = await fetch('/api/weather', { cache: 'no-store' });
+    if (!res.ok) throw new Error('API ' + res.status);
+    latest = await res.json();
+    render(latest);
+    log('기상청 데이터 수신 · DB 저장');
+  } catch (e) {
+    el('cond').textContent = latest ? latest.condition : '불러오기 실패';
+    el('status').textContent = latest
+      ? '업데이트 실패 · 직전 조회값을 표시 중입니다.'
+      : '날씨를 불러오지 못했어요. 서버(run.bat)가 켜져 있는지 확인해 주세요.';
+    log('날씨 조회 실패');
+  } finally {
+    el('refresh').disabled = false;
+  }
+}
+
+el('refresh').onclick = refresh;
+el('summarize').onclick = () => {
+  if (!latest) return;
+  el('report').textContent = latest.location + ': ' + latest.condition + ', ' +
+    latest.temperature.toFixed(1) + ' °C, 습도 ' + latest.humidity + '%, 풍속 ' + latest.wind.toFixed(1) + ' m/s';
+  log('날씨 요약 생성');
+};
+refresh();
+</script>
+</body>
+</html>

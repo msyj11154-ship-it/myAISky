@@ -1,8 +1,27 @@
-from datetime import datetime
+"""기상청 공공데이터 API로 서울(격자 nx=55, ny=127)의 현재 기온과 날씨 상태를 가져온다.
+
+- 초단기실황(getUltraSrtNcst): 기온(T1H), 습도(REH), 풍속(WSD), 강수형태(PTY)
+- 초단기예보(getUltraSrtFcst): 하늘상태(SKY). 실황 API에는 하늘상태가 없어서 예보에서 가져온다.
+
+인증키는 환경 변수 KMA_SERVICE_KEY 또는 프로젝트 루트의 .env 파일에서 읽는다.
+"""
+
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 from fastapi import HTTPException
 from pydantic import BaseModel
+
+ROOT = Path(__file__).resolve().parent.parent
+KST = timezone(timedelta(hours=9))  # 한국은 연중 UTC+9 (서머타임 없음)
+BASE_URL = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
+NX, NY = 55, 127
+LOCATION = "서울 (기상청 격자 55, 127)"
+
+PTY_LABEL = {"1": "비", "2": "비/눈", "3": "눈", "5": "빗방울", "6": "빗방울/눈날림", "7": "눈날림"}
+SKY_LABEL = {"1": "맑음", "3": "구름많음", "4": "흐림"}
 
 
 class Weather(BaseModel):
@@ -15,40 +34,93 @@ class Weather(BaseModel):
     hourly: list[float]
 
 
-def condition(code: int) -> str:
-    if code == 0:
-        return "맑음"
-    if code <= 3:
-        return "구름"
-    if code <= 48:
-        return "안개"
-    if code in (71, 73, 75, 77, 85, 86):
-        return "눈"
-    if code >= 95:
-        return "뇌우"
-    return "비"
+def _service_key() -> str:
+    """환경 변수를 우선 보고, 없으면 .env 파일에서 KMA_SERVICE_KEY 를 읽는다. 키 값은 로그에 남기지 않는다."""
+    key = os.environ.get("KMA_SERVICE_KEY", "").strip()
+    env_file = ROOT / ".env"
+    if not key and env_file.exists():
+        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == "KMA_SERVICE_KEY":
+                key = value.strip().strip("\"'")
+                break
+    if not key:
+        raise HTTPException(500, "KMA_SERVICE_KEY 가 없습니다. .env 파일 또는 환경 변수를 확인하세요.")
+    return key
+
+
+def _call(operation: str, base_date: str, base_time: str) -> list[dict]:
+    try:
+        response = requests.get(
+            f"{BASE_URL}/{operation}",
+            params={
+                "serviceKey": _service_key(), "pageNo": 1, "numOfRows": 100, "dataType": "JSON",
+                "base_date": base_date, "base_time": base_time, "nx": NX, "ny": NY,
+            },
+            timeout=(3, 7),
+        )
+        response.raise_for_status()
+        body = response.json()["response"]
+        header = body["header"]
+        items = body.get("body", {}).get("items", {}).get("item", [])
+    except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+        # 예외 메시지에는 요청 URL(키 포함)이 들어갈 수 있어서 원문을 노출하지 않는다.
+        raise HTTPException(502, "기상청 데이터를 불러오지 못했습니다.") from exc
+    if header.get("resultCode") != "00":
+        raise HTTPException(502, f"기상청 API 응답 오류: {header.get('resultMsg', '알 수 없음')}")
+    return items if isinstance(items, list) else [items]
+
+
+def _ncst_candidates(now: datetime) -> list[tuple[str, str]]:
+    """실황은 매시 40분 이후에 준비된다. 아직이면 직전 시각을 쓰고, 비면 한 시간 더 과거를 본다."""
+    latest = now if now.minute >= 40 else now - timedelta(hours=1)
+    latest = latest.replace(minute=0, second=0, microsecond=0)
+    return [((t).strftime("%Y%m%d"), t.strftime("%H00")) for t in (latest, latest - timedelta(hours=1))]
+
+
+def _fcst_base(now: datetime) -> tuple[str, str]:
+    """초단기예보는 매시 30분 발표, 45분 이후 조회 가능."""
+    t = now if now.minute >= 45 else now - timedelta(hours=1)
+    return t.strftime("%Y%m%d"), t.strftime("%H30")
+
+
+def _sky_label(now: datetime, observed_at: datetime) -> str:
+    base_date, base_time = _fcst_base(now)
+    items = [i for i in _call("getUltraSrtFcst", base_date, base_time) if i.get("category") == "SKY"]
+
+    def key(item: dict) -> str:
+        return item["fcstDate"] + item["fcstTime"]
+
+    target = observed_at.strftime("%Y%m%d%H%M")
+    upcoming = [i for i in items if key(i) >= target]
+    pick = min(upcoming or items, key=key, default=None)
+    return SKY_LABEL.get(pick["fcstValue"], "알 수 없음") if pick else "알 수 없음"
 
 
 def fetch_current_weather() -> Weather:
-    """Open-Meteo(공개 날씨 API, 키 불필요)에서 동국대 인근 현재 기상을 가져온다."""
+    """서울 현재 기온·습도·풍속·날씨 상태를 기상청 API에서 가져온다."""
+    now = datetime.now(KST)
+    items: list[dict] = []
+    for base_date, base_time in _ncst_candidates(now):
+        items = _call("getUltraSrtNcst", base_date, base_time)
+        if items:
+            break
+    values = {i["category"]: i["obsrValue"] for i in items}
     try:
-        response = requests.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": 37.5584, "longitude": 127.0002,
-                "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-                "hourly": "temperature_2m", "timezone": "Asia/Seoul", "forecast_days": 1,
-            }, timeout=(3, 7),
-        )
-        response.raise_for_status()
-        data = response.json()
-        current = data["current"]
-        hour = datetime.fromisoformat(current["time"]).hour
-        return Weather(
-            location="서울 · 동국대 인근", observed_at=current["time"],
-            temperature=current["temperature_2m"], humidity=current["relative_humidity_2m"],
-            wind=current["wind_speed_10m"], condition=condition(current["weather_code"]),
-            hourly=data["hourly"]["temperature_2m"][max(0, hour - 5):hour + 1],
-        )
-    except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(502, "공개 날씨 데이터를 불러오지 못했습니다.") from exc
+        observed_at = datetime.strptime(base_date + base_time, "%Y%m%d%H%M").replace(tzinfo=KST)
+        temperature = float(values["T1H"])
+        humidity = round(float(values["REH"]))
+        wind = float(values["WSD"])
+        pty = str(int(float(values["PTY"])))
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(502, "기상청 실황 데이터 형식이 올바르지 않습니다.") from exc
+
+    if pty != "0":  # 비·눈 등 강수가 있으면 강수 형태가 우선
+        condition = PTY_LABEL.get(pty, "강수")
+    else:
+        condition = _sky_label(now, observed_at)
+
+    return Weather(
+        location=LOCATION, observed_at=observed_at, temperature=temperature,
+        humidity=humidity, wind=wind, condition=condition, hourly=[],
+    )

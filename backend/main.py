@@ -44,21 +44,18 @@ def home():
 
 @app.get("/api/weather", response_model=Weather)
 def weather():
-    return fetch_current_weather()
-
-
-@app.post("/api/weather/logs", response_model=WeatherLog, status_code=201)
-def save_weather_log():
-    """현재 기상을 받아와 weather_logs 테이블에 한 줄 적재하고, 저장된 행을 돌려준다."""
+    """기상청에서 현재 기상을 가져와 weather_logs 에 INSERT 하고, 최근 기온 추이와 함께 돌려준다."""
     current = fetch_current_weather()
     try:
-        return database.insert_log(
+        database.save_weather(
             temperature=current.temperature,
             condition=current.condition,
             timestamp=current.observed_at.isoformat(),
         )
+        hourly = database.recent_temperatures(limit=6)
     except sqlite3.Error as exc:
         raise HTTPException(500, "기상 로그를 저장하지 못했습니다.") from exc
+    return current.model_copy(update={"hourly": hourly})
 
 
 @app.get("/api/weather/logs", response_model=list[WeatherLog])
