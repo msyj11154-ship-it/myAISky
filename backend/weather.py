@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-from fastapi import HTTPException
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +22,14 @@ LOCATION = "서울 (기상청 격자 55, 127)"
 PTY_LABEL = {"1": "비", "2": "비/눈", "3": "눈", "5": "빗방울", "6": "빗방울/눈날림", "7": "눈날림"}
 SKY_LABEL = {"1": "맑음", "3": "구름많음", "4": "흐림"}
 
+# 공공데이터포털 resultCode 중 인증·권한 관련 코드 (키 만료·미등록·IP 미등록·활용 권한 없음 등)
+KMA_AUTH_CODES = {"20", "30", "31", "32", "33"}
+KMA_NO_DATA_CODE = "03"  # NODATA_ERROR: 해당 시각 자료 없음 (재시도 대상)
+
+# 폴백 응답에서 습도·풍속은 캐시에 저장되지 않아 알 수 없다. 거짓 값 대신 이 값으로 표시한다.
+UNKNOWN_HUMIDITY = -1
+UNKNOWN_WIND = -1.0
+
 
 class Weather(BaseModel):
     location: str
@@ -32,6 +39,20 @@ class Weather(BaseModel):
     wind: float
     condition: str
     hourly: list[float]
+    # 추가 필드(기본값 있음): 기존 클라이언트는 무시해도 된다.
+    stale: bool = False  # True 면 기상청 호출이 실패해 DB 에 남은 과거 관측값을 돌려준 것
+    note: str | None = None  # 폴백 사유 등 사람이 읽을 설명
+
+
+class KmaError(Exception):
+    """기상청 호출·파싱 실패. category 는 auth / network / api / empty / parse / config 중 하나.
+    메시지에는 요청 URL 이나 인증키를 넣지 않는다."""
+
+    def __init__(self, category: str, status: int, message: str):
+        super().__init__(message)
+        self.category = category
+        self.status = status
+        self.message = message
 
 
 def _service_key() -> str:
@@ -45,29 +66,48 @@ def _service_key() -> str:
                 key = value.strip().strip("\"'")
                 break
     if not key:
-        raise HTTPException(500, "KMA_SERVICE_KEY 가 없습니다. .env 파일 또는 환경 변수를 확인하세요.")
+        raise KmaError("config", 500, "KMA_SERVICE_KEY 가 없습니다. .env 파일 또는 환경 변수를 확인하세요.")
     return key
 
 
 def _call(operation: str, base_date: str, base_time: str) -> list[dict]:
+    key = _service_key()
     try:
         response = requests.get(
             f"{BASE_URL}/{operation}",
             params={
-                "serviceKey": _service_key(), "pageNo": 1, "numOfRows": 100, "dataType": "JSON",
+                "serviceKey": key, "pageNo": 1, "numOfRows": 100, "dataType": "JSON",
                 "base_date": base_date, "base_time": base_time, "nx": NX, "ny": NY,
             },
             timeout=(3, 7),
         )
+    except requests.Timeout as exc:
+        # 예외 메시지에는 요청 URL(키 포함)이 들어갈 수 있어서 원문을 노출하지 않는다.
+        raise KmaError("network", 502, "기상청 응답 시간이 초과되었습니다.") from exc
+    except requests.RequestException as exc:
+        raise KmaError("network", 502, "기상청에 연결하지 못했습니다.") from exc
+
+    # HTTP 403·401 은 키 만료·미등록·활용 권한 문제일 가능성이 크다. 코드로 고칠 수 없다.
+    if response.status_code in (401, 403):
+        raise KmaError("auth", 502, f"기상청 인증 실패 (HTTP {response.status_code}). 인증키 상태를 확인하세요.")
+    try:
         response.raise_for_status()
         body = response.json()["response"]
         header = body["header"]
-        items = body.get("body", {}).get("items", {}).get("item", [])
-    except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
-        # 예외 메시지에는 요청 URL(키 포함)이 들어갈 수 있어서 원문을 노출하지 않는다.
-        raise HTTPException(502, "기상청 데이터를 불러오지 못했습니다.") from exc
-    if header.get("resultCode") != "00":
-        raise HTTPException(502, f"기상청 API 응답 오류: {header.get('resultMsg', '알 수 없음')}")
+        # 자료가 없으면 KMA 가 items 를 "" 로 보내므로 문자열이면 빈 목록으로 취급한다.
+        items_node = (body.get("body") or {}).get("items") or {}
+        items = items_node.get("item", []) if isinstance(items_node, dict) else []
+    except (requests.RequestException, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise KmaError("parse", 502, "기상청 응답 형식이 올바르지 않습니다.") from exc
+
+    code = str(header.get("resultCode"))
+    if code != "00":
+        msg = header.get("resultMsg", "알 수 없음")
+        if code in KMA_AUTH_CODES:
+            raise KmaError("auth", 502, f"기상청 인증 오류: {msg}")
+        if code == KMA_NO_DATA_CODE:
+            return []
+        raise KmaError("api", 502, f"기상청 API 응답 오류: {msg}")
     return items if isinstance(items, list) else [items]
 
 
@@ -85,35 +125,42 @@ def _fcst_base(now: datetime) -> tuple[str, str]:
 
 
 def _sky_label(now: datetime, observed_at: datetime) -> str:
+    """하늘상태는 부가 정보다. 예보 호출이 실패해도 실황 값은 살리고 '알 수 없음'으로 둔다."""
     base_date, base_time = _fcst_base(now)
-    items = [i for i in _call("getUltraSrtFcst", base_date, base_time) if i.get("category") == "SKY"]
+    try:
+        items = [i for i in _call("getUltraSrtFcst", base_date, base_time) if i.get("category") == "SKY"]
 
-    def key(item: dict) -> str:
-        return item["fcstDate"] + item["fcstTime"]
+        def key(item: dict) -> str:
+            return item["fcstDate"] + item["fcstTime"]
 
-    target = observed_at.strftime("%Y%m%d%H%M")
-    upcoming = [i for i in items if key(i) >= target]
-    pick = min(upcoming or items, key=key, default=None)
-    return SKY_LABEL.get(pick["fcstValue"], "알 수 없음") if pick else "알 수 없음"
+        target = observed_at.strftime("%Y%m%d%H%M")
+        upcoming = [i for i in items if key(i) >= target]
+        pick = min(upcoming or items, key=key, default=None)
+        return SKY_LABEL.get(pick["fcstValue"], "알 수 없음") if pick else "알 수 없음"
+    except (KmaError, KeyError, TypeError, AttributeError):
+        return "알 수 없음"
 
 
 def fetch_current_weather() -> Weather:
-    """서울 현재 기온·습도·풍속·날씨 상태를 기상청 API에서 가져온다."""
+    """서울 현재 기온·습도·풍속·날씨 상태를 기상청 API에서 가져온다.
+    실패하면 KmaError 를 던지고, 폴백 처리(캐시 응답)는 main.py 가 맡는다."""
     now = datetime.now(KST)
     items: list[dict] = []
     for base_date, base_time in _ncst_candidates(now):
         items = _call("getUltraSrtNcst", base_date, base_time)
         if items:
             break
-    values = {i["category"]: i["obsrValue"] for i in items}
+    if not items:
+        raise KmaError("empty", 502, "기상청에 현재 관측 데이터가 없습니다.")
     try:
+        values = {i["category"]: i["obsrValue"] for i in items}
         observed_at = datetime.strptime(base_date + base_time, "%Y%m%d%H%M").replace(tzinfo=KST)
         temperature = float(values["T1H"])
         humidity = round(float(values["REH"]))
         wind = float(values["WSD"])
         pty = str(int(float(values["PTY"])))
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(502, "기상청 실황 데이터 형식이 올바르지 않습니다.") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise KmaError("parse", 502, "기상청 실황 데이터 형식이 올바르지 않습니다.") from exc
 
     if pty != "0":  # 비·눈 등 강수가 있으면 강수 형태가 우선
         condition = PTY_LABEL.get(pty, "강수")
