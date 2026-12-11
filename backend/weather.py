@@ -1,15 +1,8 @@
 from datetime import datetime
-from pathlib import Path
 
 import requests
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import HTTPException
 from pydantic import BaseModel
-
-BASE = Path(__file__).resolve().parent
-app = FastAPI(title="myAISky")
-app.mount("/images", StaticFiles(directory=BASE / "images"), name="images")
 
 
 class Weather(BaseModel):
@@ -36,11 +29,6 @@ def condition(code: int) -> str:
     return "비"
 
 
-@app.get("/", include_in_schema=False)
-def home():
-    return FileResponse(BASE / "index.html")
-
-
 def fetch_current_weather() -> Weather:
     """Open-Meteo(공개 날씨 API, 키 불필요)에서 동국대 인근 현재 기상을 가져온다."""
     try:
@@ -64,18 +52,3 @@ def fetch_current_weather() -> Weather:
         )
     except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
         raise HTTPException(502, "공개 날씨 데이터를 불러오지 못했습니다.") from exc
-
-
-@app.get("/api/weather", response_model=Weather)
-def weather():
-    return fetch_current_weather()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    print("myAISky 서버 실행 명령어 (PowerShell):")
-    print("    py -m pip install -r requirements.txt")
-    print("    py -m uvicorn app:app --reload")
-    print("브라우저: http://127.0.0.1:8000/   날씨 API: http://127.0.0.1:8000/api/weather")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
